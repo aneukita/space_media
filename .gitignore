@@ -6,6 +6,8 @@ credentials/
 # 実行時に生成されるもの
 logs/
 .venv/
+.venv-py38/
 __pycache__/
 *.pyc
 .pytest_cache/
+

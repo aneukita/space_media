@@ -12,9 +12,35 @@ SOURCE_COLUMNS = [
     "id", "source_name", "category", "url", "flag",
     "feed_url", "fetch_method", "error_flag", "notes",
 ]
+# 記事の短い紹介文(本文の冒頭など、機械的に作る)の列名。AIの要約と区別するため summary から改名した
+INTRO_COLUMN = "introduciton"
+# 【役割】AI(app.summarize)が作る列の名前。収集の時点では空
+CATEGORY_COLUMN = "article_category"
+SUMMARY_COLUMN = "ai_summary"
+AI_COLUMNS = [CATEGORY_COLUMN, SUMMARY_COLUMN]
+# 【役割】AIが「宇宙と関係ない」と判別した記事の印。ai_summary に「非関連：理由」の形で書く
+UNRELATED_MARK = "非関連"
+
+
+def is_unrelated(article: Dict[str, str]) -> bool:
+    """【役割】マスターで非関連とされた記事かを確かめる。抽出記事に戻さないために使う。"""
+    return (article.get(SUMMARY_COLUMN) or "").strip().startswith(UNRELATED_MARK)
+
+
 ARTICLE_COLUMNS = [
     "article_id", "source_id", "source_name", "category", "title", "url", "published_at",
-    "collected_at", "summary", "content", "status", "created_at", "updated_at",
+    "collected_at", INTRO_COLUMN, "content", "content_type", CATEGORY_COLUMN, SUMMARY_COLUMN,
+    "status", "created_at", "updated_at",
+]
+# 列名と Article の属性名が違うもの(列名 → 属性名)。content_type は保存時に content から決める
+ARTICLE_FIELDS = {INTRO_COLUMN: "summary"}
+# 以前の列の並び(以前このシステムが出力したシートの見出しを見分けるために使う)
+_NO_AI = [c for c in ARTICLE_COLUMNS if c not in AI_COLUMNS]
+_NO_TYPE = [c for c in _NO_AI if c != "content_type"]
+LEGACY_ARTICLE_LAYOUTS = [
+    ["summary" if c == INTRO_COLUMN else c for c in _NO_TYPE],  # summary の名前、content_type なし
+    _NO_TYPE,                                                    # content_type なし
+    _NO_AI,                                                      # AIの列(カテゴリ・要約)なし
 ]
 
 

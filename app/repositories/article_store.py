@@ -3,12 +3,22 @@ from typing import Dict, List, Set
 
 import gspread
 
+from app.content.fetcher import content_type_of
 from app.models import Article
 from app.normalizer.url import normalize_url
-from app.repositories.base import ARTICLE_COLUMNS, ArticleRepository, assign_ids
+from app.repositories.base import AI_COLUMNS, ARTICLE_COLUMNS, ARTICLE_FIELDS, ArticleRepository, assign_ids
 from app.repositories.sheets_client import SheetsSetupError
 
 ID_INDEX = ARTICLE_COLUMNS.index("article_id")
+
+
+def _cell(article: Article, column: str) -> str:
+    if column == "content_type":
+        return content_type_of(article.content)
+    if column in AI_COLUMNS:  # 要約とカテゴリは後で app.summarize が入れるので、収集時は空にする
+        return ""
+    return getattr(article, ARTICLE_FIELDS.get(column, column))
+
 URL_INDEX = ARTICLE_COLUMNS.index("url")
 
 
@@ -44,7 +54,7 @@ class SheetsArticleRepository(ArticleRepository):
         if not articles:
             return
         assign_ids(articles, self._sequences)
-        rows = [[getattr(article, column) for column in ARTICLE_COLUMNS] for article in articles]
+        rows = [[_cell(article, column) for column in ARTICLE_COLUMNS] for article in articles]
         # RAW: 先頭が = や + の文字列を数式として解釈させない
         self._worksheet.append_rows(rows, value_input_option="RAW", insert_data_option="INSERT_ROWS")
         self._urls.update(article.url for article in articles)

@@ -6,8 +6,10 @@ Googleスプレッドシートの情報源マスターを読み、各情報源�
 
 ## セットアップ
 
+Python 3.10 以上が必要です。
+
 ```bash
-python -m venv .venv
+py -3.10 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
@@ -66,6 +68,97 @@ python -m venv .venv
 
 リンク先ページの探索は判定時(`fetch_method` が空のとき)だけ行います。リンクの多いサイトでは1〜2分かかります。
 
+## 本文の取得
+
+RSSに本文が入っていない記事(JAXA・東京ガスなど)やWEB取得の記事は、content が空のまま保存されます。本文取得は、記事データベースのうち **content が空の記事だけ** について記事ページを開き、本文を取り出して content に書き込みます。AIは使いません(費用はかかりません)。収集の後、キーワード抽出の前に実行します。
+
+```bash
+.venv\Scripts\python.exe -m app.fetch_content --dry-run --limit 5
+.venv\Scripts\python.exe -m app.fetch_content
+```
+
+| 記事の種類 | content に入る内容 | content_type |
+|---|---|---|
+| 通常の記事 | 記事ページから取り出した本文(メニューや広告は除く。`trafilatura` を使用) | `本文` |
+| 添付PDFがある記事 | `(PDF) ページの本文…` の後ろにPDFのURL。添付PDFは読み込まない | `PDF` |
+| 記事のURLそのものがPDF | `(PDF) PDFの文字…` の後ろにURL。文字はPythonで抜き出す(`pypdf`、AIは使わない)。文字が取れなければタイトルを入れる | `PDF` |
+| YouTube | `(YouTube) 動画のURL`(ページは開かない) | `YouTube` |
+| 有料・会員限定の記事 | `(有料記事) 本文…`(無料で読める部分) | `有料記事` |
+| 取得に失敗した記事 | 空のまま。次回の実行で取り直す | (空) |
+
+- 以前の形式で `(PDF) URL` だけになっている記事も、対象にして文章を入れ直す。
+- 書き込むのは、対象行の `content` と `updated_at` のセルだけ。ほかの列・行(利用者が足した関数の列を含む)には触れない。
+- 書き込む直前に読み直し、URLが一致し content がまだ空の行だけを更新する。
+- 取得の間隔と robots.txt の扱いは、収集と同じ。
+- `content_type` は記事データベース(マスター)の content の隣の列(K列)。content の先頭の印から決め、全行分を書き込む。収集で追加した記事にも入る。抽出記事にも同じ位置で引き継がれる。
+
+## キーワード抽出
+
+記事データベースから、キーワードに一致した記事だけを「抽出記事」シートに書き出します。記事の取得は行わないので、キーワードを変えたら抽出だけを何度でも再実行できます。
+
+```bash
+.venv\Scripts\python.exe -m app.extract --dry-run
+.venv\Scripts\python.exe -m app.extract
+```
+
+- **キーワード設定**: 情報源マスターと同じスプレッドシートの `keywords` シート(列: `id` / `keyword` / `flag` / `notes`)。`flag` が `TRUE` の行だけを使う。行の追加・変更・削除は自由。
+- **検索対象**: 記事の文章が入る `title` / `introduciton` / `content`。キーワードのどれか1つでも含めば抽出する(OR検索)。`category` や `url`、日付などの管理用の列は対象外(カテゴリ名「宇宙メディア」だけで全記事が一致してしまうため)。
+- 大文字・小文字、全角・半角の違いは同じ文字として扱う。
+- 有効なキーワードが1つもないときは、すべての記事を抽出する。
+- 同じURLの記事は1件にまとめる。
+- **抽出記事**: 記事データベースと同じスプレッドシートの `抽出記事` シート。なければ作成する。列は記事データベースの16列(content_type、カテゴリ、要約を含む)に `matched_keywords`(一致したキーワード)と `extracted_at`(抽出日時)を加えたもの。
+- 抽出記事シートは実行のたびに中身を作り直すため、手で書き込んだ内容は消える。1行目が想定と違うシートには書き込まずに止まる。
+- 記事データベースとキーワード設定は読むだけで、変更しない。
+- シート名は `.env` の `KEYWORD_WORKSHEET` / `EXTRACT_WORKSHEET` で変えられる(省略時は `keywords` / `抽出記事`)。
+
+## 判別・分類・要約(AI)
+
+「抽出記事」のうち、まだ処理していない記事をClaudeに渡し、1回の呼び出しで3つの仕事をさせます。**AIを使うのはこの処理だけ**で、費用がかかります。
+
+```text
+キーワード抽出 → AI(1回の呼び出しで3つの役割)
+                   役割1 宇宙と関係があるか
+                      ├ 関連   → 役割2 カテゴリ + 役割3 要約 を保存
+                      └ 非関連 → マスターの ai_summary に「非関連：理由」
+                                 「抽出記事」からその行を外す
+```
+
+- **判別の基準**: 宇宙について説明・紹介する文章が1か所でもあれば関連(宇宙を扱う映画などの内容紹介も含む)。人名・施設名・作品名などの名前だけ、別の意味や例えだけなら非関連。基準の文章は `app/ai/summarizer.py` の `SUMMARY_PROMPT` にある。
+- 非関連の記事もマスターには残る。次のキーワード抽出でも「抽出記事」に戻らない。戻したいときは、マスターの `ai_summary` を自分で書いた要約に直すか、空にして(AIがもう一度判別する)、キーワード抽出を実行する。
+
+**準備(初回のみ)**: [Claude Console](https://platform.claude.com/) でAPIキーを発行し、`.env` に `ANTHROPIC_API_KEY=発行したキー` を書く(`.env` はgit管理外)。
+
+```bash
+.venv\Scripts\python.exe -m app.summarize --dry-run --limit 5
+.venv\Scripts\python.exe -m app.summarize
+```
+
+- **AIに渡すもの**: `source_name`、`title`、`content`(先頭4000字)、一致したキーワード、カテゴリ一覧。4000字より後ろにキーワードがあるときは、その前後も渡す。YouTubeは本文がないので `introduciton` を渡す。どちらも空の記事は、作り話を防ぐためAIに送らず見送る(要約もカテゴリも空のまま)。
+- **カテゴリ**: 情報源マスターと同じスプレッドシートの「記事カテゴリ」シート(`id` / `category` / `flag` / `description`)を毎回読む。行を足せばカテゴリを増やせる。`description` はAIへの説明になる。
+- **保存先**: 記事データベース(マスター)の `article_category` と `ai_summary`。「抽出記事」にも同じ値を書く。手で直すときはマスターを直す(抽出記事は作り直されるため)。
+- 要約がある記事はAIに送らない。人が入れた値は上書きしない。作り直したいときは、マスターの `ai_summary` と `article_category` を空にして再実行する。
+- `--dry-run` はシートに書き込まないが、AIの費用はかかる。
+- モデルは `.env` の `AI_MODEL` で変えられる。
+
+### カテゴリの付け直し(普段は無効)
+
+カテゴリを増やした後、「その他」に入っている記事だけを分類し直す機能です。要約は変えません。
+
+1. `.env` に `RECLASSIFY_ENABLED=TRUE` と書く。
+2. `python -m app.summarize --reclassify その他 --dry-run` で変更内容を確認する。
+3. `--dry-run` を外して実行し、終わったら `FALSE` に戻す。
+
+手で「その他」に直した記事も対象になるので、必ず手順2で確認する。
+
+## 処理の流れ
+
+```text
+情報収集 (app.main) → 本文取得 (app.fetch_content) → キーワード抽出 (app.extract) → 判別・分類・要約 (app.summarize)
+   記事データベース       記事データベースの空の content   抽出記事(関連性の判断)        マスターと抽出記事の2列
+```
+
+AIを使うのは最後の判別・分類・要約だけです。
+
 ## テスト
 
 ```bash
@@ -79,6 +172,12 @@ python -m venv .venv
 ```text
 app/
 ├── main.py            実行入口と全体の流れ
+├── fetch_content.py   本文取得の実行入口
+├── content/           記事ページからの本文の取り出し(Sheetsに依存しない)
+├── extract.py         キーワード抽出の実行入口
+├── filter/            キーワード照合(Sheetsに依存しない)
+├── summarize.py       判別・分類・要約の実行入口
+├── ai/                Claudeへの指示文と呼び出し(Sheetsに依存しない)
 ├── config.py          .env の読み込み
 ├── models.py          Source / Article などのデータ構造
 ├── http_client.py     HTTP取得(リトライ、間隔、robots.txt)

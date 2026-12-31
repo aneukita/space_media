@@ -18,6 +18,11 @@ class Config:
     article_sheet_id: str = ""
     source_worksheet: str = ""
     article_worksheet: str = ""
+    keyword_worksheet: str = "keywords"
+    extract_worksheet: str = "抽出記事"
+    category_worksheet: str = "記事カテゴリ"
+    ai_model: str = "claude-haiku-5-5"  # 要約とカテゴリ分類に使うClaudeのモデル
+    reclassify_enabled: bool = False  # カテゴリの付け直し(--reclassify)を使えるようにするか
     oauth_client_file: Path = ROOT_DIR / "credentials" / "oauth_client.json"
     token_file: Path = ROOT_DIR / "credentials" / "token.json"
     max_articles_per_source: int = 30
@@ -46,6 +51,11 @@ def load_config() -> Config:
         article_sheet_id=env("ARTICLE_SHEET_ID", ""),
         source_worksheet=env("SOURCE_WORKSHEET", ""),
         article_worksheet=env("ARTICLE_WORKSHEET", ""),
+        keyword_worksheet=env("KEYWORD_WORKSHEET", "") or default.keyword_worksheet,
+        extract_worksheet=env("EXTRACT_WORKSHEET", "") or default.extract_worksheet,
+        category_worksheet=env("CATEGORY_WORKSHEET", "") or default.category_worksheet,
+        ai_model=env("AI_MODEL", "") or default.ai_model,
+        reclassify_enabled=_bool(env("RECLASSIFY_ENABLED", "false")),
         oauth_client_file=_path(env("GOOGLE_OAUTH_CLIENT_FILE", "credentials/oauth_client.json")),
         token_file=_path(env("GOOGLE_TOKEN_FILE", "credentials/token.json")),
         max_articles_per_source=int(env("MAX_ARTICLES_PER_SOURCE", default.max_articles_per_source)),
